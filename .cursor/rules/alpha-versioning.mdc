@@ -1,0 +1,20 @@
+---
+description: One alpha version per calendar day plugin pre-releases
+alwaysApply: true
+---
+
+# Alpha versioning
+
+Pre-release versions use Common Changelog alphas: `1.0.0a1`, `1.0.0a2`, …
+
+## One alpha per calendar day
+
+- Release **at most one new alpha number per calendar day** (in the project's development timezone unless the user specifies otherwise).
+- If more work lands on the same day as the current alpha, **extend that day's `CHANGELOG.md` entry** under the existing alpha (Added / Changed / Fixed). Do **not** add `1.0.0aN+1` until the next calendar day at earliest.
+- Keep `Version:` PHP files aligned with the current alpha.
+- When starting a new calendar day's work, add a new `## [1.0.0aN] - YYYY-MM-DD` section at the top of `CHANGELOG.md` and bump the plugin header to match.
+
+## Do not
+
+- Split same-day work across multiple alpha numbers (e.g. `a11` and `a12` on one date).
+- Bump the alpha number without a new changelog section for a new day.
