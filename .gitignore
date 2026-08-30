@@ -190,3 +190,6 @@ snapshots.db-*
 
 # Target CSV inputs/lists (optional, if they contain private URLs)
 urls.csv
+
+# Ignore builds/releases
+*.zip

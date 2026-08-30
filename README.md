@@ -1,135 +1,181 @@
 # Page Change Detector
 
-A lightweight CLI tool to monitor web pages for visible content updates and HTTP header modifications. It stores snapshots in a local SQLite database, compares incoming fetches against previous states, and outputs status updates or unified diffs.
+`webwatch.py` is a lightweight CLI tool that monitors web pages for visible-text updates and HTTP header changes. It stores the latest snapshot in SQLite and can print unified diffs.
 
----
+## Table of Contents
+
+- [Features](#features)
+- [Prerequisites](#prerequisites)
+- [Installation](#installation)
+- [Usage](#usage)
+- [CLI options](#cli-options)
+- [Safety and behavior](#safety-and-behavior)
+- [Status and exit codes](#status-and-exit-codes)
+- [Troubleshooting](#troubleshooting)
 
 ## Features
 
-* **Visible Text Extraction:** Strips scripts, styling, meta tags, and markup to track actual textual content changes without false positives from dynamic nonces or tokens.
-* **HTTP Header Tracking:** Monitors key caching and date headers (`Last-Modified`, `ETag`, `Content-Length`, `Content-Type`).
-* **Single & Batch Processing:** Process a single URL or a full CSV list.
-* **Diff Output:** Inspect exact line-by-line additions and deletions for text and headers with the `--diff` flag.
-* **Local SQLite Storage:** Self-contained database requiring zero external database services.
+- **Normalized text monitoring:** Ignores scripts, styles, metadata, SVG, templates, and common hidden elements while preserving line-oriented text for readable diffs.
+- **Header monitoring:** Tracks `Last-Modified`, `ETag`, `Content-Length`, and `Content-Type`.
+- **Conditional requests:** Reuses saved `ETag` and `Last-Modified` values to avoid downloading unchanged pages.
+- **Single and batch processing:** Monitor one URL or URLs in the first column of a CSV file.
+- **Unified diffs:** Use `--diff` to inspect header and text changes.
+- **Local storage:** Uses SQLite and requires no external database service.
 
----
+## Prerequisites
+
+- Python 3.8 or newer
+- Network access to the public HTTP(S) pages you want to monitor
+- The `requests` and `beautifulsoup4` packages
 
 ## Installation
 
-### 1. Requirements
-* Python 3.8+
-* `requests`
-* `beautifulsoup4`
+1. Install the dependencies:
 
-### 2. Install Dependencies
+   ```bash
+   python3 -m pip install requests beautifulsoup4
+   ```
 
-```bash
-pip install requests beautifulsoup4
-```
+   This installs the two packages required by the script.
 
-### 3. Make the Script Executable
+2. Make the script executable:
 
-```bash
-chmod +x pagechange.py
-```
+   ```bash
+   chmod +x webwatch.py
+   ```
 
----
+3. Confirm that the command is available:
+
+   ```bash
+   ./webwatch.py --help
+   ```
 
 ## Usage
 
-### Monitor a Single URL
+### Monitor one URL
 
-Save a new snapshot or check status against the existing snapshot:
-
-```bash
-./pagechange.py -u https://example.com
-```
-
-Output if unchanged:
-```text
-[UNCHANGED ] https://example.com
-```
-
-Output if modified:
-```text
-[MODIFIED  ] https://example.com
-```
-
-### Display Diffs
-
-Pass `--diff` to print unified diffs whenever a page or header change is detected:
+The first run creates a snapshot. Later runs compare the current response with it:
 
 ```bash
-./pagechange.py -u https://example.com --diff
+./webwatch.py --url https://example.com
 ```
 
-Example diff output:
-```text
-[MODIFIED  ] https://example.com
+### Display changes
 
-  --- Header Differences ---
-  --- previous_headers
-  +++ current_headers
-  @@ -1,4 +1,4 @@
-   {
-  -  "etag": "\"610214-4f23b\"",
-  +  "etag": "\"610214-4f25c\"",
-     "last-modified": "Wed, 21 Aug 2026 12:00:00 GMT"
-   }
+Use `--diff` to print unified diffs:
+
+```bash
+./webwatch.py --url https://example.com --diff
+```
+
+Example output:
+
+```text
+[MODIFIED  ] https://example.com/
 
   --- Visible Content Differences ---
   --- previous_content
   +++ current_content
-  @@ -4,3 +4,3 @@
-   Welcome to our website.
+  @@ -1 +1 @@
   -Registration deadline: August 20, 2026
-  +Registration deadline: September 01, 2026
-   Contact us for more details.
+  +Registration deadline: September 1, 2026
 ------------------------------------------------------------
 ```
 
-### Batch Check via CSV
+### Check URLs from a CSV file
 
-Pass a CSV file containing URLs in the first column:
+Put one URL in the first column of each row:
 
-```bash
-./pagechange.py -c urls.csv
-```
-
-Example `urls.csv`:
 ```csv
 https://example.com/about
 https://example.com/pricing
 https://example.com/terms
 ```
 
-*(Note: Header rows named `url`, `urls`, `link`, or `links` are automatically skipped.)*
-
-### Custom Database Path
-
-By default, data is saved to `snapshots.db` in the working directory. Specify a custom location using `--db`:
+Run the batch:
 
 ```bash
-./pagechange.py -c urls.csv --db /path/to/custom_snapshots.db
+./webwatch.py --csv urls.csv
 ```
 
----
+Header rows named `url`, `urls`, `link`, or `links` are skipped automatically.
 
-## CLI Options Reference
+### Choose a database and safety limits
+
+Snapshots are stored in `snapshots.db` in the current directory by default:
+
+```bash
+./webwatch.py \
+  --csv urls.csv \
+  --db /path/to/custom_snapshots.db \
+  --max-response-bytes 5242880 \
+  --timeout 20
+```
+
+This example uses a 5 MiB decompressed response limit and a 20-second overall timeout per URL.
+
+## CLI options
 
 | Flag | Argument | Description |
-| :--- | :--- | :--- |
-| `-u`, `--url` | `<string>` | Target single URL to inspect. |
-| `-c`, `--csv` | `<path>` | Path to CSV file containing a single column of URLs. |
-| `--diff` | *None* | Output line-by-line unified diffs when modifications are detected. |
-| `--db` | `<path>` | Path to SQLite database file *(default: `snapshots.db`)*. |
-| `-h`, `--help` | *None* | Show command-line help message and exit. |
+| --- | --- | --- |
+| `-u`, `--url` | `<string>` | URL to inspect. |
+| `-c`, `--csv` | `<path>` | CSV file containing URLs in its first column. |
+| `--diff` | — | Print unified diffs when a modification is detected. |
+| `--ignore-content-length` | — | Ignore `Content-Length` changes when detecting modifications. |
+| `--db` | `<path>` | SQLite database path. Default: `snapshots.db`. |
+| `--max-response-bytes` | `<integer>` | Maximum decompressed response size. Default: 10 MiB. |
+| `--timeout` | `<seconds>` | Overall timeout per URL. Default: 30 seconds. |
+| `-h`, `--help` | — | Show command-line help. |
 
----
+## Safety and behavior
 
-## Status Indicators
+- Only `http` and `https` URLs are accepted.
+- URLs containing embedded credentials are rejected and credentials are not printed in errors.
+- Hostnames and every redirect target must resolve to public addresses. Loopback, private, link-local, reserved, and other non-public targets are rejected.
+- Redirects are followed manually, with a maximum of five redirects.
+- Responses are streamed and limited to 10 MiB by default. The limit applies after decompression.
+- Only text-like response types are processed. Other content types are reported as errors.
+- URL fragments are discarded because they are not sent to the server. Common URL variations are normalized, and redirect aliases are stored to avoid duplicate snapshots.
+- A header-only change counts as `MODIFIED`. `Content-Length` can change when a server changes compression or transfer details even if the text is unchanged; pass `--ignore-content-length` to exclude it from detection.
+- Text extraction is an approximation of browser-visible text. It does not execute JavaScript or evaluate external CSS.
+- A successful `200` response is treated as page content. Site-specific bot or challenge pages cannot be reliably distinguished from legitimate HTML, so review unexpected diffs before accepting them as a new baseline.
 
-* `[NEW       ]` First time processing the URL; initial snapshot created.
-* `[UNCHANGED ]` Visible content and monitored headers match the saved snapshot.
-* `[MODIFIED  ]` Content or tracked headers have changed since the last check.
-* `[ERROR     ]` Network issue, timeout, HTTP error, or invalid URL.
+The processing flow is:
+
+```mermaid
+flowchart TD
+    A[Read URL] --> B[Normalize and validate]
+    B --> C[Conditional HTTP request]
+    C --> D{Response valid and bounded?}
+    D -- No --> E[Report error; keep snapshot]
+    D -- Yes --> F[Extract text and headers]
+    F --> G[Compare with SQLite snapshot]
+    G --> H[Print status and optional diff]
+    H --> I[Save current snapshot]
+```
+
+## Status and exit codes
+
+- `[NEW]` — First successful snapshot for the URL.
+- `[UNCHANGED]` — Text and tracked headers match the saved snapshot.
+- `[MODIFIED]` — Text or tracked headers changed.
+- `[ERROR]` — Invalid URL, blocked network target, timeout, HTTP error, unsupported content, or malformed snapshot.
+- Exit code `0` means every processed URL succeeded. Exit code `1` means at least one URL or the CSV/database operation failed.
+
+## Troubleshooting
+
+### `only http and https URLs are supported`
+
+Use a complete HTTP(S) URL. For example, use `https://example.com:8443` instead of a custom protocol.
+
+### `private, local, or reserved network targets are not allowed`
+
+`webwatch.py` intentionally blocks localhost, private network ranges, link-local addresses, and cloud metadata endpoints. Use a publicly reachable monitoring endpoint if the page must be checked externally.
+
+### Repeated modifications from headers
+
+Run with `--diff` to identify the changing header. Header changes are intentionally monitored; `Content-Length` and cache validators can change independently of visible text.
+
+### A page is unexpectedly empty or different
+
+The tool does not run JavaScript and does not render external CSS. Check whether the content is server-rendered, then review the response's content type and the diff before updating the baseline.
