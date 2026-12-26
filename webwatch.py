@@ -18,8 +18,21 @@ from dataclasses import dataclass
 from typing import Dict, List, Mapping, Optional, Tuple, Union
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
-import requests
-from bs4 import BeautifulSoup
+# Third-party dependencies; point users at the virtual environment setup when they are missing.
+try:
+    import requests
+    from bs4 import BeautifulSoup
+except ModuleNotFoundError as exc:
+    # Re-run under the project's .venv interpreter so `./webwatch.py` works without activation.
+    _venv_python = os.path.join(os.path.dirname(os.path.realpath(__file__)), ".venv", "bin", "python")
+    if os.path.exists(_venv_python) and os.path.realpath(sys.prefix) != os.path.realpath(
+        os.path.dirname(os.path.dirname(_venv_python))
+    ):
+        os.execv(_venv_python, [_venv_python, os.path.realpath(__file__), *sys.argv[1:]])
+    sys.exit(
+        f"Missing dependency: {exc.name}. Create the project's virtual environment and "
+        "install requirements.txt into it (see Installation in README.md)."
+    )
 
 DB_NAME = "snapshots.db"
 DEFAULT_MAX_RESPONSE_BYTES = 10 * 1024 * 1024
@@ -29,6 +42,9 @@ READ_TIMEOUT_SECONDS = 15.0
 MAX_REDIRECTS = 5
 USER_AGENT = "webwatch/1.0 (+https://github.com/project-maintainers/webwatch)"
 TRACKED_HEADERS = ("last-modified", "etag", "content-length", "content-type")
+# Cache validators are stored for conditional requests but never signal a change on their own:
+# load-balanced and CDN-backed sites return different values per server or per request.
+VALIDATOR_HEADERS = ("last-modified", "etag")
 HIDDEN_STYLE_RE = re.compile(
     r"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)(?:\s*;|$)",
     re.IGNORECASE,
@@ -246,9 +262,10 @@ def headers_for_detection(
     headers: Mapping[str, str], ignore_content_length: bool
 ) -> Dict[str, str]:
     """Select headers that should affect modification detection for this run."""
-    if not ignore_content_length:
-        return dict(headers)
-    return {key: value for key, value in headers.items() if key != "content-length"}
+    excluded = set(VALIDATOR_HEADERS)
+    if ignore_content_length:
+        excluded.add("content-length")
+    return {key: value for key, value in headers.items() if key not in excluded}
 
 
 def read_response_body(response: requests.Response, max_response_bytes: int, deadline: float) -> bytes:
@@ -456,6 +473,8 @@ def process_url(
                 old_headers = {}
                 old_text = None
 
+        # Persist every tracked header so validators stay current; compare only detection headers.
+        stored_headers_str = json.dumps(result.headers, sort_keys=True, indent=2)
         headers = headers_for_detection(result.headers, ignore_content_length)
         text = old_text if result.not_modified else result.visible_text
         headers_str = json.dumps(headers, sort_keys=True, indent=2)
@@ -467,7 +486,7 @@ def process_url(
                     INSERT INTO snapshots (url, last_checked, headers_json, visible_text)
                     VALUES (?, CURRENT_TIMESTAMP, ?, ?)
                     """,
-                    (normalized_url, headers_str, text),
+                    (normalized_url, stored_headers_str, text),
                 )
                 if requested_url != normalized_url:
                     conn.execute(
@@ -485,9 +504,10 @@ def process_url(
         if not headers_changed and not text_changed:
             print(f"[{'UNCHANGED':<10}] {normalized_url}")
             with conn:
+                # Refresh stored validators even when unchanged so the next conditional request uses them.
                 conn.execute(
-                    "UPDATE snapshots SET last_checked = CURRENT_TIMESTAMP WHERE url = ?",
-                    (normalized_url,),
+                    "UPDATE snapshots SET last_checked = CURRENT_TIMESTAMP, headers_json = ? WHERE url = ?",
+                    (stored_headers_str, normalized_url),
                 )
                 if requested_url != normalized_url:
                     conn.execute(
@@ -529,7 +549,7 @@ def process_url(
                 SET last_checked = CURRENT_TIMESTAMP, headers_json = ?, visible_text = ?
                 WHERE url = ?
                 """,
-                (headers_str, text, normalized_url),
+                (stored_headers_str, text, normalized_url),
             )
             if requested_url != normalized_url:
                 conn.execute(

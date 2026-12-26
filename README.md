@@ -16,7 +16,7 @@
 ## Features
 
 - **Normalized text monitoring:** Ignores scripts, styles, metadata, SVG, templates, and common hidden elements while preserving line-oriented text for readable diffs.
-- **Header monitoring:** Tracks `Last-Modified`, `ETag`, `Content-Length`, and `Content-Type`.
+- **Header monitoring:** Detects changes to `Content-Type` and `Content-Length`. `ETag` and `Last-Modified` are saved but don't count as changes on their own.
 - **Conditional requests:** Reuses saved `ETag` and `Last-Modified` values to avoid downloading unchanged pages.
 - **Single and batch processing:** Monitor one URL or URLs in the first column of a CSV file.
 - **Unified diffs:** Use `--diff` to inspect header and text changes.
@@ -30,25 +30,38 @@
 
 ## Installation
 
-1. Install the dependencies:
+Install the dependencies into a project-local virtual environment. This works with Homebrew and other "externally managed" Python installations, which block system-wide `pip install`.
+
+1. Create and activate a virtual environment in the project folder:
 
    ```bash
-   python3 -m pip install requests beautifulsoup4
+   python3 -m venv .venv          # creates .venv/ (already ignored by git)
+   source .venv/bin/activate      # use this Python for the current shell
    ```
 
-   This installs the two packages required by the script.
+2. Install the dependencies:
 
-2. Make the script executable:
+   ```bash
+   python3 -m pip install -r requirements.txt   # installs requests and beautifulsoup4
+   ```
+
+3. Make the script executable:
 
    ```bash
    chmod +x webwatch.py
    ```
 
-3. Confirm that the command is available:
+4. Confirm that the command is available:
 
    ```bash
    ./webwatch.py --help
    ```
+
+You don't need to activate the environment to run the script. If the dependencies are missing from the Python that launched it, `./webwatch.py` automatically re-runs itself with `.venv/bin/python`. You can also call that interpreter directly:
+
+```bash
+.venv/bin/python webwatch.py --csv urls.csv
+```
 
 ## Usage
 
@@ -136,7 +149,8 @@ This example uses a 5 MiB decompressed response limit and a 20-second overall ti
 - Responses are streamed and limited to 10 MiB by default. The limit applies after decompression.
 - Only text-like response types are processed. Other content types are reported as errors.
 - URL fragments are discarded because they are not sent to the server. Common URL variations are normalized, and redirect aliases are stored to avoid duplicate snapshots.
-- A header-only change counts as `MODIFIED`. `Content-Length` can change when a server changes compression or transfer details even if the text is unchanged; pass `--ignore-content-length` to exclude it from detection.
+- `ETag` and `Last-Modified` are cache validators, not change signals. Many sites behind load balancers or CDNs return different values on every request, so `webwatch.py` uses them only for conditional requests and ignores their differences when comparing.
+- A change to `Content-Type` or `Content-Length` alone counts as `MODIFIED`. `Content-Length` can change when a server changes compression or transfer details even if the text is unchanged; pass `--ignore-content-length` to exclude it from detection.
 - Text extraction is an approximation of browser-visible text. It does not execute JavaScript or evaluate external CSS.
 - A successful `200` response is treated as page content. Site-specific bot or challenge pages cannot be reliably distinguished from legitimate HTML, so review unexpected diffs before accepting them as a new baseline.
 
@@ -164,6 +178,10 @@ flowchart TD
 
 ## Troubleshooting
 
+### `error: externally-managed-environment` or `Missing dependency`
+
+Your system Python blocks global package installs (PEP 668), or the project's `.venv` folder doesn't exist or is missing packages. Follow [Installation](#installation) to create `.venv` and install `requirements.txt` into it.
+
 ### `only http and https URLs are supported`
 
 Use a complete HTTP(S) URL. For example, use `https://example.com:8443` instead of a custom protocol.
@@ -174,7 +192,7 @@ Use a complete HTTP(S) URL. For example, use `https://example.com:8443` instead 
 
 ### Repeated modifications from headers
 
-Run with `--diff` to identify the changing header. Header changes are intentionally monitored; `Content-Length` and cache validators can change independently of visible text.
+Run with `--diff` to identify the changing header. `ETag` and `Last-Modified` are already ignored for detection. If `Content-Length` keeps changing while the visible text stays the same, pass `--ignore-content-length`.
 
 ### A page is unexpectedly empty or different
 
